@@ -11,12 +11,14 @@ PLATFORMS = [Platform.COVER, Platform.BUTTON, Platform.NUMBER, Platform.SENSOR]
 # the goal is "guaranteed open", so overshoot is harmless (the end-stop stops it).
 RESET_UP_SECONDS = 60
 
-# Settle (seconds) after every RF command before the next one is issued. The
-# gateway has a single RF transmitter; firing several channels' up/down/stop
-# frames nearly simultaneously can make frames collide on the shared RF channel,
-# so a missing frame leaves a shade running to its own end-stop (e.g. 0%) instead
-# of stopping at the target. A small pause between commands keeps transmissions
-# clean. Applies to every command (see ``client._gateway_cmd``).
+# Settle (seconds) between two consecutive RF frames on the shared transmitter.
+# The gateway has a *single* RF transmitter; firing several channels' up/down/
+# stop frames at once can make them collide on the shared RF channel, and a
+# missed frame leaves a shade running to its own end-stop (e.g. 0%) instead of
+# stopping at the target. ``client`` serializes frame *transmissions* (via an RF
+# lock) and inserts this settle between them — while the shade's *travel* time
+# runs outside the lock, so a whole group still moves in parallel. See
+# ``PowerShadesClient._rf_send``.
 COMMAND_SETTLE_SECONDS = 0.3
 
 CONF_GATEWAY = "gateway"

@@ -43,6 +43,12 @@ class PowerShadesClient:
     ) -> None:
         self._session = session
         self._gateway = (gateway or "").rstrip("/") or None
+        # The gateway has ONE RF transmitter. Serialize control-frame *transmissions*
+        # (up/down/stop + settle) so two frames are never on the wire at once. The
+        # shade's *travel* time never holds this lock (it's a plain wall-clock sleep
+        # in ``_movement``), so a whole group still moves concurrently — collision-
+        # free without forcing members to run one-after-another.
+        self._rf_lock = asyncio.Lock()
 
     @property
     def gateway_configured(self) -> bool:
@@ -93,27 +99,32 @@ class PowerShadesClient:
             raise PowerShadesUnavailable("No gateway configured")
         return f"{self._gateway}/{GW_CMD_QUERY}?{param}={int(channel)}"
 
-    async def _gateway_cmd(self, param: str, channel: int) -> None:
-        await self._get(self._cmd_url(param, channel))
-        # Settle: the gateway's single RF transmitter must finish delivering this
-        # command before the next one (on any channel) is sent, or frames collide
-        # and a motor can miss its stop. Cheap insurance against a dropped frame.
-        await asyncio.sleep(COMMAND_SETTLE_SECONDS)
+    async def _rf_send(self, param: str, channel: int) -> None:
+        """Transmit one RF frame (up/down/stop) on the shared gateway transmitter.
+
+        Holds the RF lock only for the duration of the frame GET plus a short
+        settle, so concurrent covers can fire up/down on *different* channels in
+        parallel — the gateway never gets two frames at once — and then yields for
+        each shade's own (independent) travel time.
+        """
+        async with self._rf_lock:
+            await self._get(self._cmd_url(param, channel))
+            await asyncio.sleep(COMMAND_SETTLE_SECONDS)
 
     async def gateway_up(self, channel: int) -> None:
         from .const import GW_CMD_UP
 
-        await self._gateway_cmd(GW_CMD_UP, channel)
+        await self._rf_send(GW_CMD_UP, channel)
 
     async def gateway_down(self, channel: int) -> None:
         from .const import GW_CMD_DOWN
 
-        await self._gateway_cmd(GW_CMD_DOWN, channel)
+        await self._rf_send(GW_CMD_DOWN, channel)
 
     async def gateway_stop(self, channel: int) -> None:
         from .const import GW_CMD_STOP
 
-        await self._gateway_cmd(GW_CMD_STOP, channel)
+        await self._rf_send(GW_CMD_STOP, channel)
 
 
 def _cells(value: object) -> list[str]:
